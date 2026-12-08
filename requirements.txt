@@ -1,0 +1,7 @@
+# Minimum versions the pilot was tested against (Python 3.10+).
+numpy>=1.24
+pandas>=2.0
+scikit-learn>=1.3
+pyyaml>=6.0
+matplotlib>=3.7
+# Optional: pip install lightgbm, then set model.backend: lightgbm

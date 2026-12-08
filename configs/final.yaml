@@ -1,0 +1,196 @@
+# FROZEN CONFIG FOR THE SEALED TEST (claude/final_protocol.md in the project).
+# Identical to configs/ctu13.yaml as of code version run9 except:
+#   eval.stride 1 (score every decision minute; the sealed scenarios are small)
+#   neural.fold_types [final]; neural.realizations_nn 3; neural.csdi.folds removed
+# Do not edit after the sealed test has been run. run_record.json stores this
+# file's SHA-256, and the protocol lists the expected value.
+# CTU-13 configuration: primary dataset (plan v2 update, October 2026).
+# Same experiment settings as pilot.yaml; only the data section and splits differ.
+
+dataset: ctu13
+seed: 0
+
+data:
+  root_dir: "data_raw/ctu13"     # one folder per capture ID (42 ... 54)
+  file_glob: "*.binetflow"       # the labeled bidirectional NetFlow file in each folder
+  chunksize: 1000000             # rows read at a time; lower it if Colab runs out of RAM
+
+# Capture ID (folder name on the Stratosphere site) -> scenario number, botnet
+# family, and split. Families and approximate durations follow Garcia et al.
+# 2014 (Table 2); check them against the paper. Scenario 6 is listed as Menti in
+# some sources and Donbot in others; it is a singleton in train either way.
+#
+# Split logic (revised Oct 4 2026 after the first real run; measured minutes in
+# parentheses). Every family in val and test also has a train scenario.
+#   Neris: 1 train (369), 9 val (339), 2 test (253)
+#   Rbot:  3 train (4010), 10 val (309), 4 test (270)
+#   Virut: 13 train (984); 5 is only 31 min, so Virut cannot also be tested
+#   Singletons 6 and 8 in train; 12 (104 min, NSIS) is cal: only its benign
+#   hosts are used, to set thresholds.
+#   5, 7 and 11 are shorter than one window (history + max delay) and excluded.
+# Rotate test scenarios in the core study so each repeated family is tested more than once.
+scenarios:
+  42: {scenario: 1,  family: neris, split: train}
+  43: {scenario: 2,  family: neris, split: test}
+  44: {scenario: 3,  family: rbot,  split: train}
+  45: {scenario: 4,  family: rbot,  split: test}
+  46: {scenario: 5,  family: virut, split: exclude}
+  47: {scenario: 6,  family: menti, split: train}
+  48: {scenario: 7,  family: sogou, split: exclude}
+  49: {scenario: 8,  family: murlo, split: train}
+  50: {scenario: 9,  family: neris, split: val}
+  51: {scenario: 10, family: rbot,  split: val}
+  52: {scenario: 11, family: rbot,  split: exclude}
+  53: {scenario: 12, family: nsis,  split: cal}
+  54: {scenario: 13, family: virut, split: train}
+
+audit:
+  gate:
+    min_minutes_per_scenario: 60          # also forced to >= history + max delay + 1
+    require_family_in_train_for: [val, test]
+
+split:
+  names: ["train", "cal", "val", "test"]
+
+# Rotating folds for src.run_cv (the `split` column above is only used by src.run_pilot).
+cv:
+  sealed_test: [2, 4]                 # never used until the final run (--final --unseal_test)
+  dev_folds: [1, 9, 3, 10]            # held out one at a time; their family has other train scenarios
+  novel_family_folds: [6, 8, 12, 13]  # held out family never seen in training; reported separately
+  cal_inner_groups: 3                 # train scenarios split into this many groups for cross fitted thresholds
+
+windows:
+  history: 30
+  delays: [0, 15]
+  # "split": history features over the 30 minutes before t, plus separate features
+  # for the L minutes after t. "joint": one t-history+1 .. t+L window (runs 1 to 3).
+  summary_mode: "split"
+  # Reach of the carry features used by practical variants with carry: true.
+  carry_max: 240
+
+masks:
+  realizations: 3
+  conditions:
+    - {name: complete, kind: none}
+    - {name: S0_random30, kind: random, frac: 0.30}
+    - {name: M1_group5, kind: group_outage, duration: 5, frac: 0.30, scope: global}
+    - {name: M2_sensor5, kind: sensor_outage, duration: 5, frac: 0.30}
+  # Extra condition sets for src.run_cv --conditions <name>. "complete" is added
+  # automatically. Durations are minutes; frac is the target fraction hidden per host.
+  condition_sets:
+    # Where do the baselines break? Long sensor outages, heavier loss, and attack
+    # correlated outages (M3). M2_s15_f30 is the control for the M3 rows (same
+    # outage length, similar overall loss, no link to attacks).
+    stress:
+      - {name: M2_s15_f30, kind: sensor_outage, duration: 15, frac: 0.30}
+      - {name: M2_s15_f50, kind: sensor_outage, duration: 15, frac: 0.50}
+      - {name: M2_s30_f30, kind: sensor_outage, duration: 30, frac: 0.30}
+      - {name: M2_s30_f50, kind: sensor_outage, duration: 30, frac: 0.50}
+      - {name: M2_s60_f30, kind: sensor_outage, duration: 60, frac: 0.30}
+      - {name: M2_s60_f50, kind: sensor_outage, duration: 60, frac: 0.50}
+      - {name: M1_g30_f50, kind: group_outage, duration: 30, frac: 0.50, scope: global}
+      # M3: infected hosts lose more telemetry than normal hosts. Overall loss is
+      # roughly 25% to 30%, close to the M2_s15_f30 control; check mask_stats.csv
+      # for the realized fraction by class.
+      - {name: M3_s15_a50_b20, kind: attack_correlated, duration: 15, frac_attack: 0.50, frac_benign: 0.20, bias: 5}
+      - {name: M3_s15_a70_b15, kind: attack_correlated, duration: 15, frac_attack: 0.70, frac_benign: 0.15, bias: 5}
+    # Heavy loss regimes with the most headroom (pilot log, run 6). Used with
+    # --neural, where every method is scored on the same masks.
+    neural:
+      - {name: M2_s30_f50, kind: sensor_outage, duration: 30, frac: 0.50}
+      - {name: M2_s60_f50, kind: sensor_outage, duration: 60, frac: 0.50}
+      - {name: M1_g30_f50, kind: group_outage, duration: 30, frac: 0.50, scope: global}
+      - {name: M2_s15_f70, kind: sensor_outage, duration: 15, frac: 0.70}
+    # Loss fraction sweep at one outage length, for the degradation curve.
+    sweep:
+      - {name: M2_s15_f10, kind: sensor_outage, duration: 15, frac: 0.10}
+      - {name: M2_s15_f30, kind: sensor_outage, duration: 15, frac: 0.30}
+      - {name: M2_s15_f50, kind: sensor_outage, duration: 15, frac: 0.50}
+      - {name: M2_s15_f70, kind: sensor_outage, duration: 15, frac: 0.70}
+  train_corruption:
+    - {kind: group_outage, duration: [1, 5, 15], frac: 0.15, scope: global}
+    - {kind: sensor_outage, duration: [1, 5, 15], frac: 0.15}
+  # Extra practical models, each trained on clean data plus its own corrupted
+  # copy (label independent masks only) with its own cross fitted threshold.
+  # practical_long has seen 30 and 60 minute outages and heavier loss, so it is
+  # not handicapped on the stress conditions (pilot log, run 4).
+  # Set to {} to skip.
+  # practical_long_carry: same masks as practical_long (masks_from), plus the
+  # carry features (last value and age up to windows.carry_max minutes). Tests
+  # whether the 30 minute cap on `last` is why practical models lose to forward
+  # fill under long outages (pilot log, run 5).
+  extra_practical:
+    practical_long: &long_corruption
+      - {kind: group_outage, duration: [5, 15, 30, 60], frac: 0.25, scope: global}
+      - {kind: sensor_outage, duration: [5, 15, 30, 60], frac: 0.30}
+    practical_long_carry: {corruption: *long_corruption, carry: true, masks_from: practical_long}
+
+model:
+  # "auto" uses LightGBM if installed (pip install lightgbm; much faster on Colab),
+  # otherwise sklearn HistGradientBoosting. The run record logs which one ran;
+  # keep one backend for all runs you compare.
+  backend: "auto"
+  max_iter: 300
+  learning_rate: 0.05
+  max_leaf_nodes: 31
+  l2_regularization: 1.0
+  class_weight: "balanced"
+
+eval:
+  target_fpr: 0.01
+  # Score every k-th decision minute (all methods alike). run_cv --eval_stride overrides.
+  stride: 1
+  # Score every delay on the decisions valid at the largest delay, so L=0 and
+  # L=15 rows are the same minutes (runs 1 to 5 used different rows per delay).
+  matched_rows: true
+  # period: attack from an infected host's first to last botnet flow (runs 1 to 5).
+  # activity: attack only in minutes with botnet flows (needs the rebuilt grid).
+  # Override per run with run_cv --label.
+  label: period
+  # activity label only: quiet minutes of an infected host are "benign" or "exclude"d.
+  activity_quiet: benign
+  fixed_calibration: "clean"
+  bootstrap: 1000
+
+# Neural imputers (run_cv --neural saits,csdi). See src/neural.py for the scoring path.
+neural:
+  context: 120              # minutes of input before t (longer than the 30 minute history,
+                            # so a 60 minute outage still has observed values to work from)
+  train_windows: 20000      # training windows sampled per fold from the training scenarios
+  train_masks_from: practical_long   # label independent corruption used for training windows
+  post_drop_frac: 0.5       # share of training windows with the post part hidden (as at L=0)
+  min_observed: 0.05        # drop training windows with less than 5% observed cells
+  fold_types: [final]       # sealed test folds (final_s02, final_s04)
+  realizations: 3           # mask realizations in neural runs, for every non neural method
+  realizations_nn: 3        # imputers run on every realization in the sealed test
+  retrain_on: [saits]       # impute then train: detector trained on clean plus imputed training
+                            # windows (retrained_<method>). CSDI is too slow to impute the training set.
+  predict_chunk: 4096       # windows per imputation call
+  saits:
+    n_layers: 2
+    d_model: 64
+    n_heads: 4
+    d_k: 16
+    d_v: 16
+    d_ffn: 128
+    dropout: 0.1
+    epochs: 30
+    batch_size: 128
+    device: auto
+  csdi:
+    n_layers: 4
+    n_heads: 8
+    n_channels: 64
+    d_time_embedding: 128
+    d_feature_embedding: 16
+    d_diffusion_embedding: 128
+    n_diffusion_steps: 50
+    target_strategy: random
+    is_unconditional: false
+    schedule: quad
+    beta_start: 0.0001
+    beta_end: 0.5
+    epochs: 30
+    batch_size: 64
+    n_samples: 1            # diffusion samples per window (averaged); more is slower
+    device: auto

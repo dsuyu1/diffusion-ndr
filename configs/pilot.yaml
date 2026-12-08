@@ -1,0 +1,64 @@
+# Pilot configuration. Paths are relative to --root (the project folder).
+# Every value here is a starting point from plan v2, not a measured optimum.
+
+seed: 0
+
+data:
+  raw_glob: "data_raw/Network_dataset_*.csv"   # full processed TON_IoT network CSVs
+  ts_unit: "auto"            # "s", "ms", or "auto" (guess from magnitude)
+  # Attacker machines in the processed TON_IoT network CSVs (confirmed from the data
+  # on Oct 4 2026; the UNSW page lists 192.168.159.x, which does not appear in the files).
+  attacker_ips: ["192.168.1.30", "192.168.1.31", "192.168.1.32", "192.168.1.33",
+                 "192.168.1.34", "192.168.1.35", "192.168.1.36", "192.168.1.37",
+                 "192.168.1.38", "192.168.1.39"]
+  min_active_minutes: 60     # a victim host must have traffic in at least this many minutes
+  max_hosts: 50              # keep the most active hosts so the grid stays small
+  segment_gap_minutes: 10    # no traffic anywhere for this long = collection gap, not zeros
+
+audit:
+  episode_gap_minutes: 30
+  sensitivity_gaps: [10, 30, 60]
+  gate:
+    min_episodes_per_family: 3     # with >=1 in train, val and test
+    min_test_episodes: 10
+
+split:
+  # Chronological blocks. cal is only for thresholds (needs benign data).
+  # val is what the pilot reports. test stays sealed until --unseal_test.
+  names: ["train", "cal", "val", "test"]
+  fractions: [0.6, 0.1, 0.1, 0.2]
+
+windows:
+  history: 30                # minutes of history before decision time t
+  delays: [0, 15]            # L: detector may wait L minutes after t
+  # "split": history features over the 30 minutes before t, plus separate features
+  # for the L minutes after t. "joint": one t-history+1 .. t+L window (runs 1 to 3).
+  summary_mode: "split"
+
+masks:
+  realizations: 3
+  # Test time conditions. frac = target fraction of cells hidden.
+  conditions:
+    - {name: complete, kind: none}
+    - {name: S0_random30, kind: random, frac: 0.30}
+    - {name: M1_group5, kind: group_outage, duration: 5, frac: 0.30, scope: global}
+    - {name: M2_sensor5, kind: sensor_outage, duration: 5, frac: 0.30}
+  # Label independent corruption used to train and calibrate the practical model.
+  train_corruption:
+    - {kind: group_outage, duration: [1, 5, 15], frac: 0.15, scope: global}
+    - {kind: sensor_outage, duration: [1, 5, 15], frac: 0.15}
+
+model:
+  backend: "sklearn"         # "sklearn" (HistGradientBoosting) or "lightgbm" if installed
+  max_iter: 300
+  learning_rate: 0.05
+  max_leaf_nodes: 31
+  l2_regularization: 1.0
+  class_weight: "balanced"
+
+eval:
+  target_fpr: 0.01
+  # "clean": fill methods keep the complete data detector's threshold (pure
+  # controlled comparison). "corrupted": recalibrate each on corrupted cal data.
+  fixed_calibration: "clean"
+  bootstrap: 1000

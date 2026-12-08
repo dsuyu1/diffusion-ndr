@@ -1,0 +1,7 @@
+data_raw/
+work/
+results/
+manifests/*.png
+__pycache__/
+.venv/
+*.pkl
